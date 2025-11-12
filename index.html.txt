@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Gatos da Luz e da Sombra</title>
+<style>
+  html,body{height:100%;margin:0;background:#111;font-family:Arial,Helvetica,sans-serif}
+  #gameWrap{display:flex;align-items:center;justify-content:center;height:100%}
+  canvas{background:#222;border:6px solid #111;box-shadow:0 8px 30px rgba(0,0,0,.7)}
+  #ui{position:fixed;left:20px;top:20px;color:#fff}
+  button{background:#1e88e5;border:none;padding:10px 16px;color:#fff;border-radius:6px;cursor:pointer;font-weight:bold}
+  .centerBox{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;text-align:center}
+  .title{font-size:36px;margin-bottom:8px}
+  .subtitle{font-size:14px;color:#ddd;margin-bottom:12px}
+  .hint{font-size:13px;color:#cfcfcf;margin-top:10px}
+  footer{position:fixed;right:12px;bottom:12px;color:#999;font-size:12px}
+</style>
+</head>
+<body>
+<div id="gameWrap">
+  <canvas id="canvas" width="800" height="600"></canvas>
+</div>
+
+<div id="ui" aria-hidden="true">
+  <div style="margin-bottom:8px">Fase: <span id="levelNum">-</span></div>
+  <div style="margin-bottom:8px">Pontos: <span id="score">0</span></div>
+  <div><button id="muteBtn">🔊 Mudo</button></div>
+</div>
+
+<div id="overlayStart" class="centerBox">
+  <div class="title">Gatos da Luz e da Sombra</div>
+  <div class="subtitle">Coopere para achar o caminho pro lar — cada gato só anda em seu tipo de área.</div>
+  <button id="startBtn">JOGAR</button>
+  <div class="hint">Gato Branco: W A S D. Gato Preto: Setas. P para pausar.</div>
+</div>
+
+<div id="overlayMessage" class="centerBox" style="display:none">
+  <div id="messageTitle" class="title"></div>
+  <div id="messageBody" class="subtitle"></div>
+  <button id="continueBtn">CONTINUAR</button>
+</div>
+
+<footer>Feito por você — apresentação escolar</footer>
+
+<script>
+/* =========================
+   Jogo: Gatos da Luz e da Sombra
+   Top-down grid labirinto, 3 fases
+   ========================= */
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const TILE = 40; // tamanho do tile
+const COLS = canvas.width / TILE; // 20
+const ROWS = canvas.height / TILE; // 15
+
+const uiLevel = document.getElementById('levelNum');
+const uiScore = document.getElementById('score');
+const startBtn = document.getElementById('startBtn');
+const overlayStart = document.getElementById('overlayStart');
+const overlayMessage = document.getElementById('overlayMessage');
+const messageTitle = document.getElementById('messageTitle');
+const messageBody = document.getElementById('messageBody');
+const continueBtn = document.getElementById('continueBtn');
+const muteBtn = document.getElementById('muteBtn');
+
+let levelIndex = 0;
+let score = 0;
+let paused = false;
+let audioOn = true;
+
+/* Tile legend:
+  0 = chão neutro (ambos podem andar) -- we'll rarely use
+  1 = escuro (APENAS GATO BRANCO pode andar)
+  2 = claro (APENAS GATO PRETO pode andar)
+  3 = parede
+  4 = saída (cada saída comporta um gato)
+*/
+const levels = [
+  // Fase 1: corredor simples
+  {
+    name: "Beco Inicial",
+    map: [
+      // 20 cols x15 rows -> write rows arrays
+      // we'll construct each row as strings for readability, then map to numbers
+      "33333333333333333333",
+      "31111111111111111113",
+      "31233333333333332113",
+      "31230000000003332113",
+      "31230111111003332113",
+      "31230122221003332113",
+      "31230121121003332113",
+      "31230121121003332113",
+      "31230121121003332113",
+      "31230121121003332113",
+      "31230111111003332113",
+      "31230000000003332113",
+      "31233333333333332113",
+      "31111111111111111113",
+      "33333333333333333333"
+    ],
+    // starting positions [col,row]
+    startWhite: [2, 2],
+    startBlack: [17, 11],
+    // exit positions (two tiles near center)
+    exits: [[9,7],[10,7]]
+  },
+  // Fase 2: prédios e desvios
+  {
+    name: "Beco dos Prédios",
+    map: [
+      "33333333333333333333",
+      "30000002222222000003",
+      "30133330233333013303",
+      "30010000200000010103",
+      "30210111201112120103",
+      "30210000200000020103",
+      "30233330233333020103",
+      "30000000000000020103",
+      "30333333333333320103",
+      "30000002222222000003",
+      "30133330133333013303",
+      "30000000100000000103",
+      "30211111101111112103",
+      "30000000000000000003",
+      "33333333333333333333"
+    ],
+    startWhite: [1,12],
+    startBlack: [18,2],
+    exits: [[9,1],[10,1]]
+  },
+  // Fase 3: labirinto maior
+  {
+    name: "Beco Final",
+    map: [
+      "33333333333333333333",
+      "30001111000011100003",
+      "30101111133310113103",
+      "30100000100010000103",
+      "30133330133333330103",
+      "30000000100000000003",
+      "31333330133333333313",
+      "30000000000000000003",
+      "30133333333333333303",
+      "30000000000000000003",
+      "30111111101111111003",
+      "30000000000000000003",
+      "30033333333333303303",
+      "30000000000000000003",
+      "33333333333333333333"
+    ],
+    startWhite: [2,2],
+    startBlack: [17,12],
+    exits: [[9,13],[10,13]]
+  }
+];
+
+// convert map strings into numeric map
+levels.forEach(l => {
+  l.grid = l.map.map(row => row.split('').map(c => parseInt(c,10)));
+});
+
+/* Players */
+const players = {
+  white: {
+    name: 'Gato Branco',
+    col: 1, row:1,
+    color: '#ffffff',
+    stroke: '#000',
+    keys: {up:'KeyW',left:'KeyA',down:'KeyS',right:'KeyD'},
+    canStepOn: tile => (tile === 1 || tile === 0 || tile === 4),
+  },
+  black: {
+    name: 'Gato Preto',
+    col: 1, row:1,
+    color: '#111111',
+    stroke: '#ccc',
+    keys: {up:'ArrowUp',left:'ArrowLeft',down:'ArrowDown',right:'ArrowRight'},
+    canStepOn: tile => (tile === 2 || tile === 0 || tile === 4),
+  }
+};
+
+let keysDown = {};
+
+/* Audio: simple ambience + effects using WebAudio */
+let audioCtx, masterGain, bgOsc, bgGain;
+function initAudio(){
+  if(audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = audioOn ? 0.12 : 0;
+  masterGain.connect(audioCtx.destination);
+
+  // background drone: two oscillators for texture
+  bgGain = audioCtx.createGain(); bgGain.gain.value = 0.5;
+  bgGain.connect(masterGain);
+
+  const osc1 = audioCtx.createOscillator();
+  osc1.type = 'sine'; osc1.frequency.value = 110;
+  const osc2 = audioCtx.createOscillator();
+  osc2.type = 'triangle'; osc2.frequency.value = 220;
+  const lowPass = audioCtx.createBiquadFilter();
+  lowPass.type = 'lowpass'; lowPass.frequency.value = 400;
+  osc1.connect(lowPass); osc2.connect(lowPass);
+  lowPass.connect(bgGain);
+  osc1.start(); osc2.start();
+
+  // store ref
+  bgOsc = [osc1,osc2];
+}
+
+function setAudioOn(on){
+  audioOn = on;
+  if(!audioCtx && on) initAudio();
+  if(masterGain) masterGain.gain.value = on ? 0.12 : 0;
+  muteBtn.textContent = on ? '🔊 Mudo' : '🔈 Som';
+}
+
+function playBeep(freq, time=0.06, vol=0.8){
+  if(!audioOn) return;
+  if(!audioCtx) initAudio();
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'square'; o.frequency.value = freq;
+  g.gain.value = vol;
+  o.connect(g); g.connect(masterGain);
+  o.start();
+  const now = audioCtx.currentTime;
+  g.gain.setValueAtTime(vol, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + time);
+  o.stop(now + time + 0.01);
+}
+
+/* Initialize level */
+function startLevel(idx){
+  const L = levels[idx];
+  const grid = L.grid;
+  // place players
+  players.white.col = L.startWhite[0]; players.white.row = L.startWhite[1];
+  players.black.col = L.startBlack[0]; players.black.row = L.startBlack[1];
+  currentGrid = grid;
+  currentExits = L.exits.map(e => ({col:e[0],row:e[1]}));
+  uiLevel.textContent = (idx+1) + " - " + L.name;
+  overlayStart.style.display = 'none';
+  overlayMessage.style.display = 'none';
+  paused = false;
+  if(!audioCtx) initAudio();
+  playBeep(880,0.08,0.5);
+}
+
+/* Drawing */
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // background city simple (rectangles)
+  drawBackground();
+
+  // grid tiles
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const tile = currentGrid[r][c];
+      const x = c * TILE, y = r * TILE;
+      if(tile === 3){ // parede
+        ctx.fillStyle = '#2b2b2b';
+        roundRect(ctx,x,y,TILE,TILE,4,true,false);
+        ctx.fillStyle = '#1b1b1b';
+        ctx.fillRect(x+6,y+6,TILE-12,TILE-12);
+      } else if(tile === 1){ // escuro - dark tile
+        ctx.fillStyle = '#1a1a2e';
+        ctx.fillRect(x,y,TILE,TILE);
+      } else if(tile === 2){ // claro - light tile
+        ctx.fillStyle = '#dfefff';
+        ctx.fillRect(x,y,TILE,TILE);
+      } else if(tile === 0){ // neutral
+        ctx.fillStyle = '#3a3a3a';
+        ctx.fillRect(x,y,TILE,TILE);
+      } else if(tile === 4){ // exit
+        ctx.fillStyle = '#2e7d32';
+        ctx.fillRect(x+4,y+4,TILE-8,TILE-8);
+        // small door icon
+        ctx.fillStyle = '#b9f6ca';
+        ctx.fillRect(x+TILE/2-4,y+8,8,12);
+      }
+      // grid lines subtle
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+      ctx.strokeRect(x,y,TILE,TILE);
+    }
+  }
+
+  // draw exits label
+  // draw players (circle pixel-like)
+  drawPlayer(players.white);
+  drawPlayer(players.black);
+
+  // draw UI helpful hints on canvas
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(0,0,200,36);
+  ctx.fillStyle = '#fff';
+  ctx.font = '13px Arial';
+  ctx.fillText('Branco=WASD (escuro)  Preto=Setas (claro)',8,22);
+}
+
+function drawBackground(){
+  // subtle skyline: change per level
+  const idx = levelIndex;
+  if(idx===0){
+    // noite beco: darker buildings
+    for(let i=0;i<6;i++){
+      ctx.fillStyle = i%2 ? '#0f1720' : '#0b0f14';
+      ctx.fillRect(i*140 + 30, canvas.height-180 - (i%3)*20, 120, 200);
+      // windows
+      ctx.fillStyle = 'rgba(255,215,120,0.06)';
+      for(let r=0;r<6;r++) for(let c=0;c<3;c++) {
+        if(Math.random()>0.6) ctx.fillRect(i*140 + 40 + c*36, canvas.height-170 - (i%3)*20 + r*28, 20, 14);
+      }
+    }
+  } else if(idx===1){
+    // twilight
+    for(let i=0;i<6;i++){
+      ctx.fillStyle = i%2 ? '#24303a' : '#2b3e4a';
+      ctx.fillRect(i*130 + 20, canvas.height-220 - (i%2)*24, 110, 240);
+    }
+  } else {
+    // dawn
+    for(let i=0;i<6;i++){
+      ctx.fillStyle = i%2 ? '#3b3b4a' : '#2f2f40';
+      ctx.fillRect(i*130 + 30, canvas.height-200 - (i%3)*12, 100, 220);
+    }
+  }
+}
+
+function drawPlayer(p){
+  const x = p.col * TILE + TILE/2;
+  const y = p.row * TILE + TILE/2;
+  // pixel-cat: draw blocky head and tail
+  const size = TILE*0.6;
+  const half = size/2;
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(x-18, y+half-6, 36, 10);
+  // body square
+  ctx.fillStyle = p.color;
+  ctx.fillRect(x-half, y-half, size, size);
+  // ears (triangles-ish with small squares)
+  ctx.fillRect(x-half + 6, y-half - 8, 12, 8);
+  ctx.fillRect(x+half - 18, y-half - 8, 12, 8);
+  // eyes: contrast
+  ctx.fillStyle = p === players.white ? '#111' : '#fff';
+  ctx.fillRect(x-10, y-6, 6,6);
+  ctx.fillRect(x+4, y-6, 6,6);
+  // tail (pixel rectangles)
+  ctx.fillStyle = p.color;
+  ctx.fillRect(x+half-6, y-4, 14,6);
+  // outline
+  ctx.strokeStyle = p.stroke;
+  ctx.strokeRect(x-half, y-half, size, size);
+}
+
+/* utils */
+function roundRect(ctx,x,y,w,h,r,fill,stroke){
+  if (typeof r === 'undefined') r = 5;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+  if(fill) ctx.fill();
+  if(stroke) ctx.stroke();
+}
+
+/* Movement + logic */
+let currentGrid = [];
+let currentExits = [];
+
+function canMoveTo(player, col, row){
+  if(col < 0 || col >= COLS || row < 0 || row >= ROWS) return false;
+  const tile = currentGrid[row][col];
+  if(tile === 3) return false; // wall
+  return player.canStepOn(tile);
+}
+
+function movePlayer(player, dc, dr){
+  const nc = player.col + dc, nr = player.row + dr;
+  if(canMoveTo(player,nc,nr)){
+    player.col = nc; player.row = nr;
+    playBeep(880,0.03,0.08);
+    checkLevelComplete();
+  } else {
+    // bump sound
+    playBeep(220,0.02,0.05);
+  }
+}
+
+function checkLevelComplete(){
+  // both players must be on exit tiles (each on any exit, but distinct)
+  const whiteOn = currentExits.some(e => e.col === players.white.col && e.row === players.white.row);
+  const blackOn = currentExits.some(e => e.col === players.black.col && e.row === players.black.row);
+  if(whiteOn && blackOn){
+    // level complete
+    playLevelComplete();
+  }
+}
+
+function playLevelComplete(){
+  // small melody
+  if(audioOn) {
+    const seq = [660,880,990];
+    let t = audioCtx.currentTime;
+    seq.forEach((f,i) => {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.frequency.value = f; o.type = 'sine';
+      g.gain.value = 0.08;
+      o.connect(g); g.connect(masterGain);
+      o.start(t + i * 0.12);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.12 + 0.1);
+      o.stop(t + i * 0.12 + 0.12);
+    });
+  }
+  // show message and advance
+  paused = true;
+  score += 100;
+  uiScore.textContent = score;
+  messageTitle.textContent = "Fase concluída!";
+  messageBody.textContent = "Muito bem — vocês chegaram em casa. Clique em CONTINUAR.";
+  overlayMessage.style.display = 'block';
+  // if last level, change message
+  if(levelIndex >= levels.length - 1){
+    messageTitle.textContent = "Parabéns!";
+    messageBody.textContent = "Você completou todas as fases.";
+    continueBtn.textContent = "REINICIAR";
+  } else {
+    continueBtn.textContent = "PRÓXIMA FASE";
+  }
+}
+
+/* Input */
+window.addEventListener('keydown', e => {
+  if(e.code === 'KeyP'){ paused = !paused; if(paused) showPause(); else hidePause(); }
+  keysDown[e.code] = true;
+  // prevent scrolling on arrows
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+});
+
+window.addEventListener('keyup', e => {
+  keysDown[e.code] = false;
+});
+
+function showPause(){
+  overlayMessage.style.display = 'block';
+  messageTitle.textContent = 'PAUSADO';
+  messageBody.textContent = 'Pressione P para voltar';
+  continueBtn.style.display = 'none';
+}
+function hidePause(){
+  overlayMessage.style.display = 'none';
+  continueBtn.style.display = 'inline-block';
+}
+
+/* Game loop handling discrete moves every 160ms for grid movement */
+let lastMove = 0;
+const MOVE_INTERVAL = 140;
+
+function update(timestamp){
+  if(paused){ draw(); requestAnimationFrame(update); return; }
+
+  if(!lastMove) lastMove = timestamp;
+  if(timestamp - lastMove >= MOVE_INTERVAL){
+    // handle white
+    const w = players.white, b = players.black;
+    if(keysDown[w.keys.up]) movePlayer(w,0,-1);
+    else if(keysDown[w.keys.down]) movePlayer(w,0,1);
+    else if(keysDown[w.keys.left]) movePlayer(w,-1,0);
+    else if(keysDown[w.keys.right]) movePlayer(w,1,0);
+
+    if(keysDown[b.keys.up]) movePlayer(b,0,-1);
+    else if(keysDown[b.keys.down]) movePlayer(b,0,1);
+    else if(keysDown[b.keys.left]) movePlayer(b,-1,0);
+    else if(keysDown[b.keys.right]) movePlayer(b,1,0);
+
+    lastMove = timestamp;
+  }
+  draw();
+  requestAnimationFrame(update);
+}
+
+/* UI handlers */
+startBtn.addEventListener('click', () => {
+  levelIndex = 0; score = 0; uiScore.textContent = score;
+  startLevel(levelIndex);
+  requestAnimationFrame(update);
+  // resume audio context on user gesture
+  if(!audioCtx) initAudio();
+  if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+});
+
+continueBtn.addEventListener('click', () => {
+  overlayMessage.style.display = 'none';
+  if(levelIndex >= levels.length -1){
+    // restart
+    levelIndex = 0; score = 0; uiScore.textContent = score;
+    startLevel(levelIndex);
+  } else {
+    levelIndex++;
+    startLevel(levelIndex);
+  }
+});
+
+muteBtn.addEventListener('click', () => {
+  setAudioOn(!audioOn);
+});
+
+/* Start with overlay visible; initialize grid for drawing preview */
+currentGrid = levels[0].grid;
+currentExits = levels[0].exits.map(e => ({col:e[0],row:e[1]}));
+uiLevel.textContent = '-';
+uiScore.textContent = score;
+
+draw();
+
+/* small accessibility: click canvas to resume audio context */
+canvas.addEventListener('click', ()=>{
+  if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+});
+</script>
+</body>
+</html>
